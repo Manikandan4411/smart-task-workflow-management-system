@@ -10,9 +10,7 @@ import com.manikandan.taskmanagement.repository.UserRepository;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-
 import org.springframework.security.crypto.password.PasswordEncoder;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,28 +43,16 @@ public class UserService {
         String email = normalizeEmail(request.email());
 
         if (userRepository.existsByEmail(email)) {
-
             throw new DuplicateResourceException(
                     "Email already exists: " + email
             );
         }
 
         User user = userMapper.toEntity(request);
-
         user.setEmail(email);
 
-        // Encrypt password before storing it
-        String rawPassword = request.password();
-
-        if (rawPassword == null || rawPassword.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Password is required"
-            );
-        }
-
-        user.setPassword(
-                passwordEncoder.encode(rawPassword)
-        );
+        // Password registration will be handled
+        // through AuthService in Step 4.
 
         User savedUser = userRepository.saveAndFlush(user);
 
@@ -118,19 +104,9 @@ public class UserService {
             );
         }
 
-        // Preserve sensitive fields during ordinary updates
-        String existingPassword = existingUser.getPassword();
-        var existingRole = existingUser.getRole();
-        Boolean existingActiveStatus = existingUser.isActive();
-
         userMapper.updateEntity(existingUser, request);
 
         existingUser.setEmail(email);
-
-        // Ordinary user updates must not modify these fields
-        existingUser.setPassword(existingPassword);
-        existingUser.setRole(existingRole);
-        existingUser.setActive(existingActiveStatus);
 
         User updatedUser =
                 userRepository.saveAndFlush(existingUser);

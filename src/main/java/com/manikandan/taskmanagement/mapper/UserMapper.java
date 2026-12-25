@@ -9,21 +9,34 @@ import org.springframework.stereotype.Component;
 @Component
 public class UserMapper {
 
-    // Convert Request DTO to Entity
+    // ==========================================
+    // REQUEST DTO TO ENTITY
+    // ==========================================
+
     public User toEntity(UserRequestDTO request) {
 
         User user = new User();
 
         user.setName(request.name());
         user.setEmail(request.email());
+
+        // Role assignment is allowed during
+        // administrative user creation only.
         user.setRole(request.role());
 
+        // New users are active by default.
         user.setActive(true);
+
+        // Password is not mapped here.
+        // Password hashing is handled by AuthService.
 
         return user;
     }
 
-    // Convert Entity to Response DTO
+    // ==========================================
+    // ENTITY TO RESPONSE DTO
+    // ==========================================
+
     public UserResponseDTO toResponseDTO(User user) {
 
         return new UserResponseDTO(
@@ -37,15 +50,24 @@ public class UserMapper {
         );
     }
 
-    // Update Existing Entity
+    // ==========================================
+    // UPDATE EXISTING USER
+    // ==========================================
+
     public void updateEntity(
             User user,
             UserRequestDTO request
     ) {
 
+        // Update permitted fields only.
         user.setName(request.name());
         user.setEmail(request.email());
-        user.setRole(request.role());
 
+        // SECURITY:
+        // Do not modify role, password or active status.
+
+        // Role changes require administrator authorization.
+        // Password changes require a dedicated secure flow.
+        // Account activation requires an authorized operation.
     }
 }

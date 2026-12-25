@@ -2,7 +2,6 @@ package com.manikandan.taskmanagement.mapper;
 
 import com.manikandan.taskmanagement.dto.request.UserRequestDTO;
 import com.manikandan.taskmanagement.dto.response.UserResponseDTO;
-
 import com.manikandan.taskmanagement.entity.User;
 import com.manikandan.taskmanagement.enums.Role;
 
@@ -17,10 +16,12 @@ class UserMapperTest {
 
     @BeforeEach
     void setUp() {
-
         userMapper = new UserMapper();
-
     }
+
+    // ==========================================
+    // TEST 1: REQUEST DTO TO ENTITY
+    // ==========================================
 
     @Test
     void shouldConvertRequestDTOToEntity() {
@@ -35,7 +36,10 @@ class UserMapperTest {
 
         assertNotNull(user);
 
-        assertEquals("Manikandan", user.getName());
+        assertEquals(
+                "Manikandan",
+                user.getName()
+        );
 
         assertEquals(
                 "mani@example.com",
@@ -51,8 +55,13 @@ class UserMapperTest {
 
         assertNull(user.getId());
 
+        // Password must not be populated by UserMapper.
         assertNull(user.getPassword());
     }
+
+    // ==========================================
+    // TEST 2: ENTITY TO RESPONSE DTO
+    // ==========================================
 
     @Test
     void shouldConvertEntityToResponseDTO() {
@@ -90,7 +99,7 @@ class UserMapperTest {
 
         assertTrue(response.active());
 
-        // Response DTO does not define a password field.
+        // Ensure the response DTO has no password field.
         assertFalse(
                 java.util.Arrays.stream(
                         UserResponseDTO.class.getRecordComponents()
@@ -99,6 +108,10 @@ class UserMapperTest {
                 )
         );
     }
+
+    // ==========================================
+    // TEST 3: UPDATE EXISTING USER
+    // ==========================================
 
     @Test
     void shouldUpdateExistingUser() {
@@ -110,6 +123,7 @@ class UserMapperTest {
         user.setEmail("old@example.com");
         user.setRole(Role.TEAM_MEMBER);
         user.setActive(false);
+        user.setPassword("existing-hashed-password");
 
         UserRequestDTO request = new UserRequestDTO(
                 "Updated Name",
@@ -119,23 +133,35 @@ class UserMapperTest {
 
         userMapper.updateEntity(user, request);
 
+        // ID must remain unchanged.
         assertEquals(1L, user.getId());
 
+        // Name should be updated.
         assertEquals(
                 "Updated Name",
                 user.getName()
         );
 
+        // Email should be updated.
         assertEquals(
                 "updated@example.com",
                 user.getEmail()
         );
 
+        // SECURITY:
+        // Ordinary updates must not change the role.
         assertEquals(
-                Role.MANAGER,
+                Role.TEAM_MEMBER,
                 user.getRole()
         );
 
+        // Active status must remain unchanged.
         assertFalse(user.isActive());
+
+        // Existing password must remain unchanged.
+        assertEquals(
+                "existing-hashed-password",
+                user.getPassword()
+        );
     }
 }
