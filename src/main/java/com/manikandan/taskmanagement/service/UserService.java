@@ -10,7 +10,7 @@ import com.manikandan.taskmanagement.repository.UserRepository;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,28 +21,27 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final UserMapper userMapper;
-    private final PasswordEncoder passwordEncoder;
 
     public UserService(
             UserRepository userRepository,
-            UserMapper userMapper,
-            PasswordEncoder passwordEncoder
+            UserMapper userMapper
     ) {
         this.userRepository = userRepository;
         this.userMapper = userMapper;
-        this.passwordEncoder = passwordEncoder;
     }
 
     // ==========================================
     // CREATE USER
     // ==========================================
 
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public UserResponseDTO createUser(UserRequestDTO request) {
 
         String email = normalizeEmail(request.email());
 
         if (userRepository.existsByEmail(email)) {
+
             throw new DuplicateResourceException(
                     "Email already exists: " + email
             );
@@ -51,10 +50,12 @@ public class UserService {
         User user = userMapper.toEntity(request);
         user.setEmail(email);
 
-        // Password registration will be handled
-        // through AuthService in Step 4.
+        // Admin-created accounts require a secure
+        // password setup flow before login.
+        // Never assign a predictable default password.
 
-        User savedUser = userRepository.saveAndFlush(user);
+        User savedUser =
+                userRepository.saveAndFlush(user);
 
         return userMapper.toResponseDTO(savedUser);
     }
@@ -63,8 +64,11 @@ public class UserService {
     // GET ALL USERS
     // ==========================================
 
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional(readOnly = true)
-    public Page<UserResponseDTO> getAllUsers(Pageable pageable) {
+    public Page<UserResponseDTO> getAllUsers(
+            Pageable pageable
+    ) {
 
         return userRepository.findAll(pageable)
                 .map(userMapper::toResponseDTO);
@@ -74,6 +78,7 @@ public class UserService {
     // GET USER BY ID
     // ==========================================
 
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional(readOnly = true)
     public UserResponseDTO getUserById(Long id) {
 
@@ -86,6 +91,7 @@ public class UserService {
     // UPDATE USER
     // ==========================================
 
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public UserResponseDTO updateUser(
             Long id,
@@ -118,6 +124,7 @@ public class UserService {
     // ACTIVATE / DEACTIVATE USER
     // ==========================================
 
+    @PreAuthorize("hasRole('ADMIN')")
     @Transactional
     public UserResponseDTO updateUserStatus(
             Long id,
@@ -125,6 +132,7 @@ public class UserService {
     ) {
 
         if (active == null) {
+
             throw new IllegalArgumentException(
                     "Active status is required"
             );
@@ -134,7 +142,8 @@ public class UserService {
 
         user.setActive(active);
 
-        User updatedUser = userRepository.saveAndFlush(user);
+        User updatedUser =
+                userRepository.saveAndFlush(user);
 
         return userMapper.toResponseDTO(updatedUser);
     }
@@ -156,6 +165,7 @@ public class UserService {
     private String normalizeEmail(String email) {
 
         if (email == null || email.isBlank()) {
+
             throw new IllegalArgumentException(
                     "Email is required"
             );

@@ -2,22 +2,21 @@ package com.manikandan.taskmanagement.service;
 
 import com.manikandan.taskmanagement.dto.request.ProjectRequestDTO;
 import com.manikandan.taskmanagement.dto.response.ProjectResponseDTO;
-
 import com.manikandan.taskmanagement.entity.Project;
 import com.manikandan.taskmanagement.entity.User;
-
+import com.manikandan.taskmanagement.enums.Role;
 import com.manikandan.taskmanagement.exception.ResourceConflictException;
 import com.manikandan.taskmanagement.exception.ResourceNotFoundException;
-
 import com.manikandan.taskmanagement.mapper.ProjectMapper;
-
 import com.manikandan.taskmanagement.repository.ProjectRepository;
 import com.manikandan.taskmanagement.repository.TaskRepository;
 import com.manikandan.taskmanagement.repository.UserRepository;
+import com.manikandan.taskmanagement.security.CurrentUserService;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,34 +27,50 @@ public class ProjectService {
     private final UserRepository userRepository;
     private final TaskRepository taskRepository;
     private final ProjectMapper projectMapper;
+    private final CurrentUserService currentUserService;
 
     public ProjectService(
             ProjectRepository projectRepository,
             UserRepository userRepository,
             TaskRepository taskRepository,
-            ProjectMapper projectMapper
+            ProjectMapper projectMapper,
+            CurrentUserService currentUserService
     ) {
         this.projectRepository = projectRepository;
         this.userRepository = userRepository;
         this.taskRepository = taskRepository;
         this.projectMapper = projectMapper;
+        this.currentUserService = currentUserService;
     }
 
     // ==========================================
     // CREATE PROJECT
     // ==========================================
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Transactional
     public ProjectResponseDTO createProject(
             ProjectRequestDTO request
     ) {
 
-        User creator = findUserById(request.createdById());
+        User currentUser = currentUserService.getCurrentUser();
+
+        // Prevent creator impersonation.
+        if (request.createdById() != null
+                && !request.createdById().equals(currentUser.getId())) {
+
+            throw new AccessDeniedException(
+                    "Project creator must be the authenticated user"
+            );
+        }
 
         Project project = projectMapper.toEntity(
                 request,
-                creator
+                currentUser
         );
+
+        // Enforce authenticated creator.
+        project.setCreatedBy(currentUser);
 
         Project savedProject =
                 projectRepository.saveAndFlush(project);
@@ -67,12 +82,22 @@ public class ProjectService {
     // GET ALL PROJECTS
     // ==========================================
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Transactional(readOnly = true)
     public Page<ProjectResponseDTO> getAllProjects(
             Pageable pageable
     ) {
 
-        return projectRepository.findAll(pageable)
+        User currentUser = currentUserService.getCurrentUser();
+
+        if (currentUser.getRole() == Role.ADMIN) {
+
+            return projectRepository.findAll(pageable)
+                    .map(projectMapper::toResponseDTO);
+        }
+
+        return projectRepository
+                .findByCreatedById(currentUser.getId(), pageable)
                 .map(projectMapper::toResponseDTO);
     }
 
@@ -80,10 +105,13 @@ public class ProjectService {
     // GET PROJECT BY ID
     // ==========================================
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Transactional(readOnly = true)
     public ProjectResponseDTO getProjectById(Long id) {
 
         Project project = findProjectById(id);
+
+        validateProjectAccess(project);
 
         return projectMapper.toResponseDTO(project);
     }
@@ -92,6 +120,7 @@ public class ProjectService {
     // UPDATE PROJECT
     // ==========================================
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Transactional
     public ProjectResponseDTO updateProject(
             Long id,
@@ -100,10 +129,13 @@ public class ProjectService {
 
         Project existingProject = findProjectById(id);
 
+        validateProjectAccess(existingProject);
+
         Long originalCreatorId =
                 existingProject.getCreatedBy().getId();
 
-        if (!originalCreatorId.equals(request.createdById())) {
+        if (request.createdById() != null
+                && !originalCreatorId.equals(request.createdById())) {
 
             throw new ResourceConflictException(
                     "Project creator cannot be changed"
@@ -125,12 +157,16 @@ public class ProjectService {
     // DELETE PROJECT
     // ==========================================
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Transactional
     public void deleteProject(Long id) {
 
         Project project = findProjectById(id);
 
-        boolean hasTasks = taskRepository.existsByProjectId(id);
+        validateProjectAccess(project);
+
+        boolean hasTasks =
+                taskRepository.existsByProjectId(id);
 
         if (hasTasks) {
 
@@ -140,8 +176,32 @@ public class ProjectService {
         }
 
         projectRepository.delete(project);
-
         projectRepository.flush();
+    }
+
+    // ==========================================
+    // PROJECT ACCESS VALIDATION
+    // ==========================================
+
+    private void validateProjectAccess(Project project) {
+
+        User currentUser = currentUserService.getCurrentUser();
+
+        if (currentUser.getRole() == Role.ADMIN) {
+            return;
+        }
+
+        if (currentUser.getRole() == Role.MANAGER
+                && project.getCreatedBy() != null
+                && project.getCreatedBy().getId()
+                        .equals(currentUser.getId())) {
+
+            return;
+        }
+
+        throw new AccessDeniedException(
+                "You are not authorized to access this project"
+        );
     }
 
     // ==========================================
@@ -154,16 +214,6 @@ public class ProjectService {
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
                                 "Project not found with ID: " + id
-                        )
-                );
-    }
-
-    private User findUserById(Long id) {
-
-        return userRepository.findById(id)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User not found with ID: " + id
                         )
                 );
     }

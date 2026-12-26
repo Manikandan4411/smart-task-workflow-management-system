@@ -2,23 +2,22 @@ package com.manikandan.taskmanagement.service;
 
 import com.manikandan.taskmanagement.dto.request.TaskRequestDTO;
 import com.manikandan.taskmanagement.dto.response.TaskResponseDTO;
-
 import com.manikandan.taskmanagement.entity.Project;
 import com.manikandan.taskmanagement.entity.Task;
 import com.manikandan.taskmanagement.entity.User;
-
+import com.manikandan.taskmanagement.enums.Role;
 import com.manikandan.taskmanagement.exception.ResourceConflictException;
 import com.manikandan.taskmanagement.exception.ResourceNotFoundException;
-
 import com.manikandan.taskmanagement.mapper.TaskMapper;
-
 import com.manikandan.taskmanagement.repository.ProjectRepository;
 import com.manikandan.taskmanagement.repository.TaskRepository;
 import com.manikandan.taskmanagement.repository.UserRepository;
+import com.manikandan.taskmanagement.security.CurrentUserService;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,44 +28,67 @@ public class TaskService {
     private final ProjectRepository projectRepository;
     private final UserRepository userRepository;
     private final TaskMapper taskMapper;
+    private final CurrentUserService currentUserService;
 
     public TaskService(
             TaskRepository taskRepository,
             ProjectRepository projectRepository,
             UserRepository userRepository,
-            TaskMapper taskMapper
+            TaskMapper taskMapper,
+            CurrentUserService currentUserService
     ) {
         this.taskRepository = taskRepository;
         this.projectRepository = projectRepository;
         this.userRepository = userRepository;
         this.taskMapper = taskMapper;
+        this.currentUserService = currentUserService;
     }
 
     // ==========================================
     // CREATE TASK
     // ==========================================
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Transactional
     public TaskResponseDTO createTask(
             TaskRequestDTO request
     ) {
 
+        User currentUser = currentUserService.getCurrentUser();
+
+        if (request.createdById() != null
+                && !request.createdById().equals(currentUser.getId())) {
+
+            throw new AccessDeniedException(
+                    "Task creator must be the authenticated user"
+            );
+        }
+
         Project project = findProjectById(request.projectId());
 
-        User creator = findUserById(request.createdById());
+        validateProjectManagementAccess(project);
 
-        User assignedUser = findAssignedUser(
-                request.assignedToId()
-        );
+        User assignedUser =
+                findAssignedUser(request.assignedToId());
+
+        if (assignedUser != null && !assignedUser.isActive()) {
+
+            throw new IllegalArgumentException(
+                    "Cannot assign task to an inactive user"
+            );
+        }
 
         Task task = taskMapper.toEntity(
                 request,
                 assignedUser,
                 project,
-                creator
+                currentUser
         );
 
-        Task savedTask = taskRepository.saveAndFlush(task);
+        task.setCreatedBy(currentUser);
+
+        Task savedTask =
+                taskRepository.saveAndFlush(task);
 
         return taskMapper.toResponseDTO(savedTask);
     }
@@ -75,12 +97,35 @@ public class TaskService {
     // GET ALL TASKS
     // ==========================================
 
+    @PreAuthorize("isAuthenticated()")
     @Transactional(readOnly = true)
     public Page<TaskResponseDTO> getAllTasks(
             Pageable pageable
     ) {
 
-        return taskRepository.findAll(pageable)
+        User currentUser = currentUserService.getCurrentUser();
+
+        if (currentUser.getRole() == Role.ADMIN) {
+
+            return taskRepository.findAll(pageable)
+                    .map(taskMapper::toResponseDTO);
+        }
+
+        if (currentUser.getRole() == Role.MANAGER) {
+
+            return taskRepository
+                    .findByProjectCreatedById(
+                            currentUser.getId(),
+                            pageable
+                    )
+                    .map(taskMapper::toResponseDTO);
+        }
+
+        return taskRepository
+                .findByAssignedToId(
+                        currentUser.getId(),
+                        pageable
+                )
                 .map(taskMapper::toResponseDTO);
     }
 
@@ -88,10 +133,13 @@ public class TaskService {
     // GET TASK BY ID
     // ==========================================
 
+    @PreAuthorize("isAuthenticated()")
     @Transactional(readOnly = true)
     public TaskResponseDTO getTaskById(Long id) {
 
         Task task = findTaskById(id);
+
+        validateTaskViewAccess(task);
 
         return taskMapper.toResponseDTO(task);
     }
@@ -100,6 +148,7 @@ public class TaskService {
     // UPDATE TASK
     // ==========================================
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Transactional
     public TaskResponseDTO updateTask(
             Long id,
@@ -108,10 +157,15 @@ public class TaskService {
 
         Task existingTask = findTaskById(id);
 
+        validateProjectManagementAccess(
+                existingTask.getProject()
+        );
+
         Long originalCreatorId =
                 existingTask.getCreatedBy().getId();
 
-        if (!originalCreatorId.equals(request.createdById())) {
+        if (request.createdById() != null
+                && !originalCreatorId.equals(request.createdById())) {
 
             throw new ResourceConflictException(
                     "Task creator cannot be changed"
@@ -120,16 +174,23 @@ public class TaskService {
 
         Project project = findProjectById(request.projectId());
 
-        User assignedUser = findAssignedUser(
-                request.assignedToId()
-        );
+        validateProjectManagementAccess(project);
+
+        // Preserve assignment and workflow state.
+        User originalAssignedUser = existingTask.getAssignedTo();
+        var originalStatus = existingTask.getStatus();
+        var originalPriority = existingTask.getPriority();
 
         taskMapper.updateEntity(
                 existingTask,
                 request,
-                assignedUser,
+                originalAssignedUser,
                 project
         );
+
+        existingTask.setAssignedTo(originalAssignedUser);
+        existingTask.setStatus(originalStatus);
+        existingTask.setPriority(originalPriority);
 
         Task updatedTask =
                 taskRepository.saveAndFlush(existingTask);
@@ -141,14 +202,74 @@ public class TaskService {
     // DELETE TASK
     // ==========================================
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Transactional
     public void deleteTask(Long id) {
 
         Task task = findTaskById(id);
 
-        taskRepository.delete(task);
+        validateProjectManagementAccess(task.getProject());
 
+        taskRepository.delete(task);
         taskRepository.flush();
+    }
+
+    // ==========================================
+    // TASK VIEW ACCESS
+    // ==========================================
+
+    private void validateTaskViewAccess(Task task) {
+
+        User currentUser = currentUserService.getCurrentUser();
+
+        if (currentUser.getRole() == Role.ADMIN) {
+            return;
+        }
+
+        if (currentUser.getRole() == Role.MANAGER
+                && task.getProject().getCreatedBy() != null
+                && task.getProject().getCreatedBy().getId()
+                        .equals(currentUser.getId())) {
+
+            return;
+        }
+
+        if (currentUser.getRole() == Role.TEAM_MEMBER
+                && task.getAssignedTo() != null
+                && task.getAssignedTo().getId()
+                        .equals(currentUser.getId())) {
+
+            return;
+        }
+
+        throw new AccessDeniedException(
+                "You are not authorized to view this task"
+        );
+    }
+
+    // ==========================================
+    // PROJECT MANAGEMENT ACCESS
+    // ==========================================
+
+    private void validateProjectManagementAccess(Project project) {
+
+        User currentUser = currentUserService.getCurrentUser();
+
+        if (currentUser.getRole() == Role.ADMIN) {
+            return;
+        }
+
+        if (currentUser.getRole() == Role.MANAGER
+                && project.getCreatedBy() != null
+                && project.getCreatedBy().getId()
+                        .equals(currentUser.getId())) {
+
+            return;
+        }
+
+        throw new AccessDeniedException(
+                "You are not authorized to manage this project"
+        );
     }
 
     // ==========================================
@@ -175,22 +296,17 @@ public class TaskService {
                 );
     }
 
-    private User findUserById(Long id) {
-
-        return userRepository.findById(id)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User not found with ID: " + id
-                        )
-                );
-    }
-
     private User findAssignedUser(Long assignedToId) {
 
         if (assignedToId == null) {
             return null;
         }
 
-        return findUserById(assignedToId);
+        return userRepository.findById(assignedToId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "User not found with ID: " + assignedToId
+                        )
+                );
     }
 }

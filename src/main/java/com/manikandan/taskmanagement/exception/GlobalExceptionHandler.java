@@ -25,6 +25,11 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+
 import java.time.LocalDateTime;
 
 import java.util.stream.Collectors;
@@ -287,4 +292,20 @@ public class GlobalExceptionHandler {
                 .status(status)
                 .body(response);
     }
+
+    @ExceptionHandler(AccessDeniedException.class)
+public ResponseEntity<?> handleAccessDenied(
+        AccessDeniedException exception
+) {
+
+    return ResponseEntity
+            .status(HttpStatus.FORBIDDEN)
+            .body(
+                    java.util.Map.of(
+                            "success", false,
+                            "message", "Access denied",
+                            "status", 403
+                    )
+            );
+}
 }
