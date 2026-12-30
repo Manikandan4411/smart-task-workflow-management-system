@@ -1,6 +1,7 @@
 package com.manikandan.taskmanagement.service;
 
 import com.manikandan.taskmanagement.dto.request.TaskRequestDTO;
+import com.manikandan.taskmanagement.dto.request.DeadlineUpdateRequestDTO;
 import com.manikandan.taskmanagement.dto.request.TaskAssignmentRequestDTO;
 import com.manikandan.taskmanagement.dto.response.TaskResponseDTO;
 
@@ -21,6 +22,8 @@ import com.manikandan.taskmanagement.repository.UserRepository;
 
 import com.manikandan.taskmanagement.security.CurrentUserService;
 
+import java.time.LocalDate;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -30,6 +33,12 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+
+
+import com.manikandan.taskmanagement.dto.request.DeadlineUpdateRequestDTO;
+
+
+
 @Service
 public class TaskService {
 
@@ -38,19 +47,22 @@ public class TaskService {
     private final UserRepository userRepository;
     private final TaskMapper taskMapper;
     private final CurrentUserService currentUserService;
+    private final DeadlineValidationService deadlineValidationService;
 
     public TaskService(
             TaskRepository taskRepository,
             ProjectRepository projectRepository,
             UserRepository userRepository,
             TaskMapper taskMapper,
-            CurrentUserService currentUserService
+            CurrentUserService currentUserService,
+            DeadlineValidationService deadlineValidationService
     ) {
         this.taskRepository = taskRepository;
         this.projectRepository = projectRepository;
         this.userRepository = userRepository;
         this.taskMapper = taskMapper;
         this.currentUserService = currentUserService;
+        this.deadlineValidationService = deadlineValidationService;
     }
 
     // ==========================================
@@ -81,12 +93,27 @@ public class TaskService {
                 request.assignedToId()
         );
 
-        Task task = taskMapper.toEntity(
-                request,
-                assignedUser,
-                project,
-                currentUser
+        
+
+        deadlineValidationService.validateNewDeadline(
+        request.dueDate()
         );
+
+        Task task = taskMapper.toEntity(
+        request,
+        assignedUser,
+        project,
+        currentUser
+);
+
+LocalDate creationDate =
+        deadlineValidationService.getCurrentDate();
+
+deadlineValidationService.validateDeadlineUpdate(
+        task.getDueDate(),
+        creationDate
+);
+
 
         task.setCreatedBy(currentUser);
 
@@ -186,6 +213,15 @@ public class TaskService {
         var originalStatus = existingTask.getStatus();
         var originalPriority = existingTask.getPriority();
 
+        LocalDate creationDate =
+        existingTask.getCreatedAt()
+                .toLocalDate();
+
+deadlineValidationService.validateDeadlineUpdate(
+        existingTask.getDueDate(),
+        creationDate
+);
+
         taskMapper.updateEntity(
                 existingTask,
                 request,
@@ -205,6 +241,40 @@ public class TaskService {
 
         return taskMapper.toResponseDTO(updatedTask);
     }
+
+
+    // ==========================================
+// UPDATE TASK DEADLINE
+// ==========================================
+
+@PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+@Transactional
+public TaskResponseDTO updateTaskDeadline(
+        Long taskId,
+        DeadlineUpdateRequestDTO request
+) {
+
+    Task task = findTaskById(taskId);
+
+    validateProjectManagementAccess(
+            task.getProject()
+    );
+
+    LocalDate creationDate =
+            task.getCreatedAt().toLocalDate();
+
+    deadlineValidationService.validateDeadlineUpdate(
+            request.dueDate(),
+            creationDate
+    );
+
+    task.setDueDate(request.dueDate());
+
+    Task updatedTask =
+            taskRepository.saveAndFlush(task);
+
+    return taskMapper.toResponseDTO(updatedTask);
+}
 
     // ==========================================
     // ASSIGN / REASSIGN TASK

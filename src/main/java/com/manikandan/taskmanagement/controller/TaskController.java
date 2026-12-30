@@ -19,6 +19,8 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
 
+import com.manikandan.taskmanagement.dto.request.DeadlineUpdateRequestDTO;
+
 @RestController
 @RequestMapping("/api/tasks")
 public class TaskController {
@@ -70,6 +72,22 @@ public class TaskController {
                 taskService.getTaskById(id)
         );
     }
+
+    // ==========================================
+// UPDATE TASK DEADLINE
+// ==========================================
+
+@PatchMapping("/{id}/deadline")
+public ResponseEntity<TaskResponseDTO> updateDeadline(
+        @PathVariable Long id,
+        @Valid @RequestBody DeadlineUpdateRequestDTO request
+) {
+
+    TaskResponseDTO response =
+            taskService.updateTaskDeadline(id, request);
+
+    return ResponseEntity.ok(response);
+}
 
     // UPDATE TASK
     @PutMapping("/{id}")
