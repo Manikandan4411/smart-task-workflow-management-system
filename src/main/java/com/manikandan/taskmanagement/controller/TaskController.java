@@ -5,6 +5,7 @@ import com.manikandan.taskmanagement.dto.response.TaskResponseDTO;
 import com.manikandan.taskmanagement.service.TaskService;
 
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.*;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -12,14 +13,7 @@ import org.springframework.data.web.PageableDefault;
 
 import org.springframework.http.ResponseEntity;
 
-import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import com.manikandan.taskmanagement.dto.request.TaskAssignmentRequestDTO;
 
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
@@ -99,4 +93,20 @@ public class TaskController {
 
         return ResponseEntity.noContent().build();
     }
+
+    // ==========================================
+// ASSIGN / REASSIGN TASK
+// ==========================================
+
+@PatchMapping("/{id}/assign")
+public ResponseEntity<TaskResponseDTO> assignTask(
+        @PathVariable Long id,
+        @Valid @RequestBody TaskAssignmentRequestDTO request
+) {
+
+    TaskResponseDTO response =
+            taskService.assignTask(id, request);
+
+    return ResponseEntity.ok(response);
+}
 }

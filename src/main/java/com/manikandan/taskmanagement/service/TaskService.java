@@ -1,23 +1,32 @@
 package com.manikandan.taskmanagement.service;
 
 import com.manikandan.taskmanagement.dto.request.TaskRequestDTO;
+import com.manikandan.taskmanagement.dto.request.TaskAssignmentRequestDTO;
 import com.manikandan.taskmanagement.dto.response.TaskResponseDTO;
+
 import com.manikandan.taskmanagement.entity.Project;
 import com.manikandan.taskmanagement.entity.Task;
 import com.manikandan.taskmanagement.entity.User;
+
 import com.manikandan.taskmanagement.enums.Role;
+
 import com.manikandan.taskmanagement.exception.ResourceConflictException;
 import com.manikandan.taskmanagement.exception.ResourceNotFoundException;
+
 import com.manikandan.taskmanagement.mapper.TaskMapper;
+
 import com.manikandan.taskmanagement.repository.ProjectRepository;
 import com.manikandan.taskmanagement.repository.TaskRepository;
 import com.manikandan.taskmanagement.repository.UserRepository;
+
 import com.manikandan.taskmanagement.security.CurrentUserService;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -68,15 +77,9 @@ public class TaskService {
 
         validateProjectManagementAccess(project);
 
-        User assignedUser =
-                findAssignedUser(request.assignedToId());
-
-        if (assignedUser != null && !assignedUser.isActive()) {
-
-            throw new IllegalArgumentException(
-                    "Cannot assign task to an inactive user"
-            );
-        }
+        User assignedUser = findAssignedUser(
+                request.assignedToId()
+        );
 
         Task task = taskMapper.toEntity(
                 request,
@@ -87,8 +90,7 @@ public class TaskService {
 
         task.setCreatedBy(currentUser);
 
-        Task savedTask =
-                taskRepository.saveAndFlush(task);
+        Task savedTask = taskRepository.saveAndFlush(task);
 
         return taskMapper.toResponseDTO(savedTask);
     }
@@ -172,12 +174,15 @@ public class TaskService {
             );
         }
 
-        Project project = findProjectById(request.projectId());
+        Project project = findProjectById(
+                request.projectId()
+        );
 
         validateProjectManagementAccess(project);
 
-        // Preserve assignment and workflow state.
-        User originalAssignedUser = existingTask.getAssignedTo();
+        User originalAssignedUser =
+                existingTask.getAssignedTo();
+
         var originalStatus = existingTask.getStatus();
         var originalPriority = existingTask.getPriority();
 
@@ -188,12 +193,73 @@ public class TaskService {
                 project
         );
 
+        // Prevent general updates from bypassing
+        // assignment and workflow restrictions.
+
         existingTask.setAssignedTo(originalAssignedUser);
         existingTask.setStatus(originalStatus);
         existingTask.setPriority(originalPriority);
 
         Task updatedTask =
                 taskRepository.saveAndFlush(existingTask);
+
+        return taskMapper.toResponseDTO(updatedTask);
+    }
+
+    // ==========================================
+    // ASSIGN / REASSIGN TASK
+    // ==========================================
+
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+    @Transactional
+    public TaskResponseDTO assignTask(
+            Long taskId,
+            TaskAssignmentRequestDTO request
+    ) {
+
+        if (request == null
+                || request.assignedToUserId() == null
+                || request.assignedToUserId() <= 0) {
+
+            throw new IllegalArgumentException(
+                    "A valid assigned user ID is required"
+            );
+        }
+
+        Task task = findTaskById(taskId);
+
+        Project project = task.getProject();
+
+        if (project == null) {
+
+            throw new ResourceConflictException(
+                    "Task does not belong to a valid project"
+            );
+        }
+
+        validateProjectManagementAccess(project);
+
+        User assignedUser = findAssignedUser(
+                request.assignedToUserId()
+        );
+
+        User previousAssignedUser = task.getAssignedTo();
+
+        // Reject redundant assignment.
+        if (previousAssignedUser != null
+                && previousAssignedUser.getId()
+                        .equals(assignedUser.getId())) {
+
+            throw new ResourceConflictException(
+                    "Task is already assigned to this user"
+            );
+        }
+
+        // Assign or reassign.
+        task.setAssignedTo(assignedUser);
+
+        Task updatedTask =
+                taskRepository.saveAndFlush(task);
 
         return taskMapper.toResponseDTO(updatedTask);
     }
@@ -208,25 +274,29 @@ public class TaskService {
 
         Task task = findTaskById(id);
 
-        validateProjectManagementAccess(task.getProject());
+        validateProjectManagementAccess(
+                task.getProject()
+        );
 
         taskRepository.delete(task);
         taskRepository.flush();
     }
 
     // ==========================================
-    // TASK VIEW ACCESS
+    // TASK VIEW AUTHORIZATION
     // ==========================================
 
     private void validateTaskViewAccess(Task task) {
 
-        User currentUser = currentUserService.getCurrentUser();
+        User currentUser =
+                currentUserService.getCurrentUser();
 
         if (currentUser.getRole() == Role.ADMIN) {
             return;
         }
 
         if (currentUser.getRole() == Role.MANAGER
+                && task.getProject() != null
                 && task.getProject().getCreatedBy() != null
                 && task.getProject().getCreatedBy().getId()
                         .equals(currentUser.getId())) {
@@ -248,12 +318,22 @@ public class TaskService {
     }
 
     // ==========================================
-    // PROJECT MANAGEMENT ACCESS
+    // PROJECT MANAGEMENT AUTHORIZATION
     // ==========================================
 
-    private void validateProjectManagementAccess(Project project) {
+    private void validateProjectManagementAccess(
+            Project project
+    ) {
 
-        User currentUser = currentUserService.getCurrentUser();
+        User currentUser =
+                currentUserService.getCurrentUser();
+
+        if (project == null) {
+
+            throw new ResourceConflictException(
+                    "Task project is invalid"
+            );
+        }
 
         if (currentUser.getRole() == Role.ADMIN) {
             return;
@@ -273,7 +353,7 @@ public class TaskService {
     }
 
     // ==========================================
-    // HELPER METHODS
+    // FIND TASK
     // ==========================================
 
     private Task findTaskById(Long id) {
@@ -286,6 +366,10 @@ public class TaskService {
                 );
     }
 
+    // ==========================================
+    // FIND PROJECT
+    // ==========================================
+
     private Project findProjectById(Long id) {
 
         return projectRepository.findById(id)
@@ -296,17 +380,31 @@ public class TaskService {
                 );
     }
 
+    // ==========================================
+    // FIND ASSIGNED USER
+    // ==========================================
+
     private User findAssignedUser(Long assignedToId) {
 
         if (assignedToId == null) {
             return null;
         }
 
-        return userRepository.findById(assignedToId)
+        User user = userRepository.findById(assignedToId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
-                                "User not found with ID: " + assignedToId
+                                "Assigned user not found with ID: "
+                                        + assignedToId
                         )
                 );
+
+        if (!user.isActive()) {
+
+            throw new IllegalArgumentException(
+                    "Cannot assign task to an inactive user"
+            );
+        }
+
+        return user;
     }
 }
