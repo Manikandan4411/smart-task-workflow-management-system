@@ -33,11 +33,10 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-
-
 import com.manikandan.taskmanagement.dto.request.DeadlineUpdateRequestDTO;
 
-
+import com.manikandan.taskmanagement.dto.request.TaskPriorityUpdateDTO;
+import com.manikandan.taskmanagement.enums.TaskPriority;
 
 @Service
 public class TaskService {
@@ -273,6 +272,57 @@ public TaskResponseDTO updateTaskDeadline(
     Task updatedTask =
             taskRepository.saveAndFlush(task);
 
+    return taskMapper.toResponseDTO(updatedTask);
+}
+
+
+// ==========================================
+// UPDATE TASK PRIORITY
+// ==========================================
+
+@PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
+@Transactional
+public TaskResponseDTO updateTaskPriority(
+        Long taskId,
+        TaskPriorityUpdateDTO request
+) {
+
+    // Step 1: Validate request
+    if (request == null || request.priority() == null) {
+
+        throw new IllegalArgumentException(
+                "Task priority is required"
+        );
+    }
+
+    // Step 2: Find existing task
+    Task task = findTaskById(taskId);
+
+    // Step 3: Verify project authorization
+    validateProjectManagementAccess(
+            task.getProject()
+    );
+
+    // Step 4: Store previous priority
+    TaskPriority previousPriority = task.getPriority();
+
+    // Step 5: Check whether priority is unchanged
+    if (previousPriority == request.priority()) {
+
+        throw new ResourceConflictException(
+                "Task already has priority: "
+                        + request.priority()
+        );
+    }
+
+    // Step 6: Update priority
+    task.setPriority(request.priority());
+
+    // Step 7: Save updated task
+    Task updatedTask =
+            taskRepository.saveAndFlush(task);
+
+    // Step 8: Return response
     return taskMapper.toResponseDTO(updatedTask);
 }
 

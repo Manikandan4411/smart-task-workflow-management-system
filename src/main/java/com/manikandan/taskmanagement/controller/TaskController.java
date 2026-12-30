@@ -14,12 +14,14 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 
 import com.manikandan.taskmanagement.dto.request.TaskAssignmentRequestDTO;
+import com.manikandan.taskmanagement.dto.request.TaskPriorityUpdateDTO;
 
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
 
 import com.manikandan.taskmanagement.dto.request.DeadlineUpdateRequestDTO;
+import com.manikandan.taskmanagement.dto.request.TaskPriorityUpdateDTO;
 
 @RestController
 @RequestMapping("/api/tasks")
@@ -85,6 +87,22 @@ public ResponseEntity<TaskResponseDTO> updateDeadline(
 
     TaskResponseDTO response =
             taskService.updateTaskDeadline(id, request);
+
+    return ResponseEntity.ok(response);
+}
+
+// ==========================================
+// UPDATE TASK PRIORITY
+// ==========================================
+
+@PatchMapping("/{id}/priority")
+public ResponseEntity<TaskResponseDTO> updateTaskPriority(
+        @PathVariable Long id,
+        @Valid @RequestBody TaskPriorityUpdateDTO request
+) {
+
+    TaskResponseDTO response =
+            taskService.updateTaskPriority(id, request);
 
     return ResponseEntity.ok(response);
 }
